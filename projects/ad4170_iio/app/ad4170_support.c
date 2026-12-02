@@ -2,7 +2,7 @@
  * @file    ad4170_support.c
  * @brief   AD4170 No-OS driver support file
 ******************************************************************************
- * Copyright (c) 2021-24 Analog Devices, Inc. All Rights Reserved.
+ * Copyright (c) 2021-26 Analog Devices, Inc. All Rights Reserved.
  *
  * This software is proprietary to Analog Devices, Inc. and its licensors.
  * By using this software you agree to the terms of the associated
@@ -624,13 +624,14 @@ int ad4170_determine_t_settle(float *t_settle,
 		case AD4170_FILT_SINC5_AVG:
 			filter_scaler = 128;
 			*t_settle = ((float)filter_scaler * (filter_fs / 4)) / (float)
-				    AD4170_INTERNAL_CLOCK;
+				    ad4170_get_filter_clock();
 			break;
 
 		case AD4170_FILT_SINC5:
 		case AD4170_FILT_SINC3:
 			filter_scaler = 32;
-			*t_settle = ((float)filter_scaler * filter_fs) / (float)AD4170_INTERNAL_CLOCK;
+			*t_settle = ((float)filter_scaler * filter_fs) / (float)
+				    ad4170_get_filter_clock();
 			break;
 
 		default:
@@ -644,7 +645,7 @@ int ad4170_determine_t_settle(float *t_settle,
 	switch (filter_type) {
 	case AD4170_FILT_SINC5_AVG:
 		*t_settle = ((float)((4 + (filter_fs / 4)) * 128)) / (float)
-			    AD4170_INTERNAL_CLOCK;
+			    ad4170_get_filter_clock();
 		break;
 
 	case AD4170_FILT_SINC5:
@@ -654,12 +655,12 @@ int ad4170_determine_t_settle(float *t_settle,
 		}
 
 		*t_settle = (float)(5 * FILTER_SCALE * filter_fs + processing_time) / (float)
-			    AD4170_INTERNAL_CLOCK;
+			    ad4170_get_filter_clock();
 		break;
 
 	case AD4170_FILT_SINC3:
 		*t_settle = (float)(3 * FILTER_SCALE * filter_fs) / (float)
-			    AD4170_INTERNAL_CLOCK;
+			    ad4170_get_filter_clock();
 		break;
 
 	default:
@@ -669,3 +670,35 @@ int ad4170_determine_t_settle(float *t_settle,
 	return 0;
 }
 
+/**
+ * @brief	Check if the active device is AD4190-4, AD4190-8, AD4195-4 or
+ *			AD4195-8
+ * @param	id[in] - Device ID
+ * @return	true if the device is AD4190-4, AD4190-8, AD4195-4 or AD4195-8,
+ *			false otherwise
+ * @note	These devices share the same register map and features, and
+ *			differ only in the number of analog inputs and the PRODUCT_ID
+ *			register value
+ */
+bool is_ad4190_or_ad4195(enum ad4170_id id)
+{
+	return (id == ID_AD4190) || (id == ID_AD4190_8) || (id == ID_AD4195)
+	       || (id == ID_AD4195_8);
+}
+
+/**
+ * @brief	Get the clock used in the output data rate and settling time
+ *			equations (fCLK) for the active device
+ * @return	Filter clock frequency (in Hz)
+ * @note	The AD419x family modulator runs at MCLK/8 instead of MCLK/4, so
+ *			the effective filter clock is half the internal clock (for
+ *			example, sinc3 with FS = 4 gives 62.5kSPS instead of 125kSPS)
+ */
+uint32_t ad4170_get_filter_clock(void)
+{
+	if (is_ad4190_or_ad4195(ad4170_init_params.id)) {
+		return AD4170_INTERNAL_CLOCK / 2U;
+	}
+
+	return AD4170_INTERNAL_CLOCK;
+}

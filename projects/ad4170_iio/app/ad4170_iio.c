@@ -3,7 +3,7 @@
  *   @brief   Implementation of AD4170 IIO application interfaces
  *   @details This module acts as an interface for AD4170 IIO application
 ********************************************************************************
- * Copyright (c) 2021-2025 Analog Devices, Inc.
+ * Copyright (c) 2021-2026 Analog Devices, Inc.
  * All rights reserved.
  *
  * This software is proprietary to Analog Devices, Inc. and its licensors.
@@ -364,10 +364,10 @@ struct pl_gui_views pocket_lab_gui_views[] = {
 	{ NULL }
 };
 
-/* FFT init parameters */
+/* FFT init parameters.
+ * Note: The sample rate is updated at runtime according to the detected device */
 struct adi_fft_init_params fft_init_params = {
 	.vref = AD4170_REFIN_REFOUT_VOLTAGE,
-	.sample_rate = AD4170_DEFLT_SAMPLING_FREQUENCY,
 	.samples_count = ADI_FFT_MAX_SAMPLES,
 	.input_data_zero_scale = ADC_MAX_COUNT_BIPOLAR,
 	.input_data_full_scale = ADC_MAX_COUNT_UNIPOLAR,
@@ -421,8 +421,7 @@ uint8_t local_buf[MAX_LOCAL_BUF_SIZE + (BYTES_PER_SAMPLE *
 #define MAX_DMA_NDTR		(no_os_min(65535, MAX_LOCAL_BUF_SIZE))
 #endif
 
-#if (INTERFACE_MODE == SPI_DMA_MODE)
-/* Serial interface reset command */
+/* Serial interface reset command (63 1s and one 0, three times) */
 static const uint8_t ad4170_serial_intf_reset[24] = {
 	0xFF, 0xFF, 0xFF, 0xFF,
 	0xFF, 0xFF, 0xFF, 0xFE,
@@ -431,7 +430,6 @@ static const uint8_t ad4170_serial_intf_reset[24] = {
 	0xFF, 0xFF, 0xFF, 0xFF,
 	0xFF, 0xFF, 0xFF, 0xFE
 };
-#endif
 
 /**
  * @struct ad4170_cached_reg
@@ -453,16 +451,24 @@ static const char *mezzanine_names[] = {
 	"EVAL-AD4170-4ARDZ",
 	"EVAL-AD4170-ASDZ",
 	"EVAL-AD4190-4ARDZ",
-	"EVAL-AD4171-4ARDZ",
-	"EVAL-AD4172-4ARDZ",
+#if defined(TARGET_SDP_K1)
+	/* AD4195-4, AD4195-8, AD4171-8 and AD4190-8 are supported only on the
+	 * SDP-K1 */
+	"EVAL-AD4195-4ARDZ",
+	"EVAL-AD4195-8ARDZ",
+	"EVAL-AD4171-8ARDZ",
+	"EVAL-AD4190-8ARDZ",
+#endif
 };
 
 /* Active device available options */
 static const char* active_dev[] = {
 	"ad4170",
 	"ad4190",
-	"ad4171",
-	"ad4172",
+	"ad4195",
+	"ad4195-8",
+	"ad4171-8",
+	"ad4190-8",
 };
 
 /* Effective sampling rate of the device */
@@ -514,6 +520,79 @@ static int32_t ad4170_stop_data_capture(void);
 /******************************************************************************/
 /************************ Functions Definitions *******************************/
 /******************************************************************************/
+/**
+ * @brief	Check if the active device is AD4170-4 or AD4171-8
+ * @param	id[in] - Device ID
+ * @return	true if the device is AD4170-4 or AD4171-8, false otherwise
+ * @note	AD4171-8 is a 16 analog input variant of AD4170-4 with the same
+ *			register map and filter options, except that it has no FIR/IIR
+ *			filter
+ */
+static bool is_ad4170_or_ad4171_8(enum ad4170_id id)
+{
+	return (id == ID_AD4170) || (id == ID_AD4171_8);
+}
+
+/**
+ * @brief	Get the number of input channels exposed for the active device
+ * @return	Number of input channels
+ * @note	In the user default config on the SDP-K1, AD4195-8, AD4171-8 and
+ *			AD4190-8 (16 analog inputs) expose TOTAL_CHANNELS channels and
+ *			the other devices half of them. The 16 analog input devices are not
+ *			supported on the other boards, and the demo mode configs use a
+ *			fixed number of channels
+ */
+static uint8_t ad4170_get_num_input_chns(void)
+{
+#if (ACTIVE_DEMO_MODE_CONFIG == USER_DEFAULT_CONFIG) && defined(TARGET_SDP_K1)
+	if ((ad4170_init_params.id == ID_AD4195_8)
+	    || (ad4170_init_params.id == ID_AD4171_8)
+	    || (ad4170_init_params.id == ID_AD4190_8)) {
+		return TOTAL_CHANNELS;
+	}
+
+	return TOTAL_CHANNELS / 2U;
+#else
+	return TOTAL_CHANNELS;
+#endif
+}
+
+/**
+ * @brief	Apply the device specific configurations for the detected device
+ * @return	None
+ * @note	In the user default config, only the channels available on the
+ *			device are enabled and the configs of the remaining channels are
+ *			cleared. The AD419x family has no FIR filter and no DAC, and
+ *			DIG_AUX2 is used as SYNC (START input) instead of LDAC
+ */
+static void ad4170_apply_device_config(void)
+{
+#if (ACTIVE_DEMO_MODE_CONFIG == USER_DEFAULT_CONFIG)
+	uint8_t num_chns = ad4170_get_num_input_chns();
+	uint8_t chn;
+
+	ad4170_init_params.config.channel_en = NO_OS_GENMASK(num_chns - 1, 0);
+	for (chn = num_chns; chn < AD4170_NUM_CHANNELS; chn++) {
+		memset(&ad4170_init_params.config.setup[chn], 0,
+		       sizeof(ad4170_init_params.config.setup[chn]));
+		memset(&ad4170_init_params.config.map[chn], 0,
+		       sizeof(ad4170_init_params.config.map[chn]));
+	}
+#endif
+
+	if (is_ad4190_or_ad4195(ad4170_init_params.id)) {
+		if (ad4170_init_params.config.pin_muxing.dig_aux2_ctrl ==
+		    AD4170_DIG_AUX2_LDAC) {
+			ad4170_init_params.config.pin_muxing.dig_aux2_ctrl = AD4170_DIG_AUX2_SYNC;
+		}
+
+		memset(&ad4170_init_params.config.fir_control, 0,
+		       sizeof(ad4170_init_params.config.fir_control));
+		memset(&ad4170_init_params.config.dac, 0,
+		       sizeof(ad4170_init_params.config.dac));
+	}
+}
+
 /**
  * @brief	Update the effective sampling rate of the device
  * @return	0 in case of success, negative error code otherwise
@@ -816,6 +895,14 @@ static int get_adc_mode_available(void *device,
 				  const struct iio_ch_info *channel,
 				  intptr_t id)
 {
+	/* AD4171-8 and the AD419x family have no FIR/IIR filter */
+	if ((ad4170_init_params.id == ID_AD4171_8)
+	    || is_ad4190_or_ad4195(ad4170_init_params.id)) {
+		return sprintf(buf,
+			       "%s",
+			       "Continuous_Conversion Standby Power_Down Idle");
+	}
+
 	return sprintf(buf,
 		       "%s",
 		       "Continuous_Conversion Continuous_Conversion_FIR Continuous_Conversion_IIR Standby Power_Down Idle");
@@ -987,6 +1074,15 @@ static int set_adc_mode(void *device,
 			found = true;
 			break;
 		}
+	}
+
+	/* AD4171-8 and the AD419x family have no FIR/IIR filter */
+	if (found
+	    && ((ad4170_init_params.id == ID_AD4171_8)
+		|| is_ad4190_or_ad4195(ad4170_init_params.id))
+	    && ((new_adc_mode_indx == AD4170_MODE_CONT_FIR)
+		|| (new_adc_mode_indx == AD4170_MODE_CONT_IIR))) {
+		return -EINVAL;
 	}
 
 	/* Get the current ADC mode */
@@ -1338,7 +1434,7 @@ int ad4170_determine_fs_actual(uint32_t fs, uint32_t *fs_actual,
 
 		break;
 	case AD4170_FILT_SINC5:
-		if (ad4170_init_params.id == ID_AD4170) {
+		if (is_ad4170_or_ad4171_8(ad4170_init_params.id)) {
 			fs_low = SINC5_FS_LOW;
 			fs_high = SINC5_FS_HIGH;
 
@@ -1351,7 +1447,7 @@ int ad4170_determine_fs_actual(uint32_t fs, uint32_t *fs_actual,
 			}
 			*fs_actual = no_os_clamp(*fs_actual, fs_low, fs_high);
 
-		} else if (ad4170_init_params.id == ID_AD4190) {
+		} else if (is_ad4190_or_ad4195(ad4170_init_params.id)) {
 			fs_low = AD4190_SINC5_FS_LOW;
 			fs_high = SINC5_FS_HIGH;
 			mask = 0xFFFC;
@@ -1881,7 +1977,7 @@ static uint32_t debug_reg_search(uint32_t addr, uint32_t *reg_addr_offset)
  * @param	readval- Pointer to variable to read data into
  * @return	0 in case of success or negative value otherwise
  */
-int32_t debug_reg_read(void *dev, uint32_t reg, uint32_t *readval)
+int debug_reg_read(void *dev, uint32_t reg, uint32_t *readval)
 {
 	int32_t ret;
 	uint32_t reg_base_add; 		// Base register address
@@ -1893,7 +1989,7 @@ int32_t debug_reg_read(void *dev, uint32_t reg, uint32_t *readval)
 
 	reg_base_add = debug_reg_search(reg, &reg_addr_offset);
 
-	if (p_ad4170_dev_inst->id == ID_AD4190) {
+	if (is_ad4190_or_ad4195(p_ad4170_dev_inst->id)) {
 		if ((reg_base_add >= AD4170_REG_FIR_CONTROL)
 		    && (reg_base_add <= AD4170_REG_DAC_INPUTB(0))) {
 			return -EINVAL;
@@ -1919,7 +2015,7 @@ int32_t debug_reg_read(void *dev, uint32_t reg, uint32_t *readval)
  * @param	writeval- Register value to write
  * @return	0 in case of success or negative value otherwise
  */
-int32_t debug_reg_write(void *dev, uint32_t reg, uint32_t writeval)
+int debug_reg_write(void *dev, uint32_t reg, uint32_t writeval)
 {
 	int32_t ret;
 	uint32_t reg_base_add; 		// Base register address
@@ -1932,7 +2028,7 @@ int32_t debug_reg_write(void *dev, uint32_t reg, uint32_t writeval)
 
 	reg_base_add = debug_reg_search(reg, &reg_addr_offset);
 
-	if (p_ad4170_dev_inst->id == ID_AD4190) {
+	if (is_ad4190_or_ad4195(p_ad4170_dev_inst->id)) {
 		if ((reg_base_add >= AD4170_REG_FIR_CONTROL)
 		    && (reg_base_add <= AD4170_REG_DAC_INPUTB(0))) {
 			return -EINVAL;
@@ -2070,6 +2166,7 @@ int ad4170_cache_register_values(void)
 {
 	int ret;
 	uint8_t chn_setup_index = 0;
+	uint8_t chn;
 
 	read_reg_id = 0;
 
@@ -2124,6 +2221,20 @@ int ad4170_cache_register_values(void)
 	for (chn_setup_index = 0; chn_setup_index < AD4170_NUM_SETUPS;
 	     chn_setup_index++) {
 		reg_values[read_reg_id].addr = AD4170_REG_ADC_SETUPS_FILTER_FS(chn_setup_index);
+		ret = ad4170_spi_reg_read(p_ad4170_dev_inst,
+					  reg_values[read_reg_id].addr,
+					  &reg_values[read_reg_id].value);
+		if (ret) {
+			return ret;
+		}
+		read_reg_id++;
+	}
+
+	/* Cache channel map registers, so that the analog input pins selected
+	 * through the debug register interface are kept after the device is
+	 * re-initialized at the end of the data capture */
+	for (chn = 0; chn < AD4170_NUM_CHANNELS; chn++) {
+		reg_values[read_reg_id].addr = AD4170_REG_ADC_CHANNEL_MAP(chn);
 		ret = ad4170_spi_reg_read(p_ad4170_dev_inst,
 					  reg_values[read_reg_id].addr,
 					  &reg_values[read_reg_id].value);
@@ -2247,6 +2358,7 @@ static int32_t ad4170_stop_data_capture(void)
 	int32_t ret;
 	uint8_t chn;
 #if (INTERFACE_MODE == SPI_DMA_MODE)
+	uint8_t reset_seq[sizeof(ad4170_serial_intf_reset)];
 	struct ad4170_adc_ctrl adc_ctrl = p_ad4170_dev_inst->config.adc_ctrl;
 	adc_ctrl.cont_read = AD4170_CONT_READ_OFF;
 	adc_ctrl.mode = AD4170_MODE_STANDBY;
@@ -2278,8 +2390,11 @@ static int32_t ad4170_stop_data_capture(void)
 		return ret;
 	}
 #else
-	ret = no_os_spi_write_and_read(p_ad4170_dev_inst->spi_desc,
-				       (uint8_t *) ad4170_serial_intf_reset, sizeof(ad4170_serial_intf_reset));
+	/* Use a RAM copy as the SPI transfer overwrites the buffer with read data */
+	memcpy(reset_seq, ad4170_serial_intf_reset, sizeof(reset_seq));
+
+	ret = no_os_spi_write_and_read(p_ad4170_dev_inst->spi_desc, reset_seq,
+				       sizeof(reset_seq));
 	if (ret) {
 		return ret;
 	}
@@ -2610,7 +2725,7 @@ static int32_t ad4170_read_burst_data_spi_dma(uint32_t nb_of_samples,
  * @param	iio_dev_data[in] - IIO device data instance
  * @return 0 in case of success or negative value otherwise
  */
-static int32_t iio_ad4170_submit_buffer(struct iio_device_data *iio_dev_data)
+static int iio_ad4170_submit_buffer(struct iio_device_data *iio_dev_data)
 {
 	uint32_t ret;
 #if (INTERFACE_MODE != TDM_MODE)
@@ -2662,8 +2777,8 @@ static int32_t iio_ad4170_submit_buffer(struct iio_device_data *iio_dev_data)
  * @param	chn_mask[in] - Channels select mask
  * @return	0 in case of success, negative error code otherwise
  */
-static int32_t iio_ad4170_prepare_transfer(void *dev_instance,
-		uint32_t chn_mask)
+static int iio_ad4170_prepare_transfer(void *dev_instance,
+				       uint32_t chn_mask)
 {
 	int32_t ret;
 	uint8_t mask = 0x1;
@@ -2782,7 +2897,7 @@ static int32_t iio_ad4170_prepare_transfer(void *dev_instance,
  * @param	dev[in] - IIO device instance
  * @return	0 in case of success or negative value otherwise
  */
-static int32_t iio_ad4170_end_transfer(void *dev)
+static int iio_ad4170_end_transfer(void *dev)
 {
 	int32_t ret = 0;
 
@@ -2856,7 +2971,7 @@ static int32_t iio_ad4170_end_transfer(void *dev)
  * @param iio_dev_data[in] - IIO device data instance
  * @return 0 in case of success or negative value otherwise
  */
-int32_t iio_ad4170_trigger_handler(struct iio_device_data *iio_dev_data)
+int iio_ad4170_trigger_handler(struct iio_device_data *iio_dev_data)
 {
 	int32_t ret;
 	uint32_t adc_raw;
@@ -3332,7 +3447,7 @@ void ad4170_configure_filter_params(void)
 	uint8_t setup_id;
 	enum ad4170_filter_type  filter_type = AD4170_FILT_SINC5_AVG;
 
-	if (ad4170_init_params.id == ID_AD4170) {
+	if (is_ad4170_or_ad4171_8(ad4170_init_params.id)) {
 #if (INTERFACE_MODE == SPI_INTERRUPT_MODE)
 		filter_fs = FS_SINC5_AVG_24_KSPS;
 		filter_type = AD4170_FILT_SINC5_AVG;
@@ -3340,7 +3455,7 @@ void ad4170_configure_filter_params(void)
 		filter_fs = FS_SINC5_512_KSPS;
 		filter_type = AD4170_FILT_SINC5;
 #endif
-	} else if (ad4170_init_params.id == ID_AD4190) {
+	} else if (is_ad4190_or_ad4195(ad4170_init_params.id)) {
 #if (INTERFACE_MODE == SPI_INTERRUPT_MODE)
 		filter_fs = FS_SINC5_AVG_24_KSPS;
 		filter_type = AD4170_FILT_SINC5_AVG;
@@ -3378,7 +3493,7 @@ static int board_iio_params_init(struct iio_device** desc,
 		return -ENOMEM;
 	}
 
-	iio_dev->num_ch = NO_OS_ARRAY_SIZE(iio_ad4170_channels[dev_indx]);
+	iio_dev->num_ch = ad4170_get_num_input_chns();
 	for (ch_id = 0; ch_id < TOTAL_CHANNELS; ch_id ++) {
 		iio_ad4170_channels[dev_indx][ch_id].attributes =
 			ad4170_board_channel_attributes;
@@ -3390,6 +3505,41 @@ static int board_iio_params_init(struct iio_device** desc,
 	*desc = iio_dev;
 
 	return 0;
+}
+
+/**
+ * @brief	Reset the AD4170 serial interface before device initialization
+ * @return	0 in case of success, negative error code otherwise
+ * @note	An MCU reset does not reset the ADC. If the MCU is reset during a
+ *		data capture, the ADC stays in continuous read/transmit mode and
+ *		ignores register accesses, including the software reset issued by
+ *		ad4170_init(). The serial interface reset sequence exits continuous
+ *		read/transmit mode from any state.
+ */
+static int32_t ad4170_reset_serial_interface(void)
+{
+	struct no_os_spi_desc *spi_desc;
+	uint8_t reset_seq[sizeof(ad4170_serial_intf_reset)];
+	int32_t ret;
+
+	ret = no_os_spi_init(&spi_desc, &ad4170_init_params.spi_init);
+	if (ret) {
+		return ret;
+	}
+
+	/* Use a RAM copy as the SPI transfer overwrites the buffer with read data */
+	memcpy(reset_seq, ad4170_serial_intf_reset, sizeof(reset_seq));
+
+	ret = no_os_spi_write_and_read(spi_desc, reset_seq, sizeof(reset_seq));
+	if (ret) {
+		no_os_spi_remove(spi_desc);
+		return ret;
+	}
+
+	/* Serial interface reset delay */
+	no_os_mdelay(5);
+
+	return no_os_spi_remove(spi_desc);
 }
 
 /**
@@ -3416,12 +3566,12 @@ int32_t ad4170_iio_initialize(void)
 	/* Read context attributes */
 	for (read_id = 0; read_id < NO_OS_ARRAY_SIZE(mezzanine_names); read_id++) {
 		init_status = get_iio_context_attributes_ex(&iio_init_params.ctx_attrs,
-				&iio_init_params.nb_ctx_attr,
-				eeprom_desc,
-				mezzanine_names[read_id],
-				STR(HW_CARRIER_NAME),
-				&hw_mezzanine_is_valid,
-				FIRMWARE_VERSION);
+			      &iio_init_params.nb_ctx_attr,
+			      eeprom_desc,
+			      mezzanine_names[read_id],
+			      STR(HW_CARRIER_NAME),
+			      &hw_mezzanine_is_valid,
+			      FIRMWARE_VERSION);
 		if (init_status) {
 			return init_status;
 		}
@@ -3441,21 +3591,60 @@ int32_t ad4170_iio_initialize(void)
 				iio_device_init_params[0].name = (char*) active_dev[1];
 				break;
 
+			case 3:
+				/* AD4195-4 Device */
+				ad4170_init_params.id = ID_AD4195;
+				iio_device_init_params[0].name = (char*) active_dev[2];
+				break;
+
+			case 4:
+				/* AD4195-8 Device */
+				ad4170_init_params.id = ID_AD4195_8;
+				iio_device_init_params[0].name = (char*) active_dev[3];
+				break;
+
+			case 5:
+				/* AD4171-8 Device */
+				ad4170_init_params.id = ID_AD4171_8;
+				iio_device_init_params[0].name = (char*) active_dev[4];
+				break;
+
+			case 6:
+				/* AD4190-8 Device */
+				ad4170_init_params.id = ID_AD4190_8;
+				iio_device_init_params[0].name = (char*) active_dev[5];
+				break;
+
 			default:
 				return -EINVAL;
 			}
 
 			break;
 		}
+
+		/* Free the context attributes of the mismatched mezzanine before the
+		 * next lookup. The last lookup is kept to report the mezzanine status */
+		if (read_id < NO_OS_ARRAY_SIZE(mezzanine_names) - 1) {
+			remove_iio_context_attributes(iio_init_params.ctx_attrs);
+			iio_init_params.ctx_attrs = NULL;
+		}
 	}
 
 	if (!s_rate_configured) {
 		/* Re-assign the parameters according to the active device */
+		ad4170_apply_device_config();
 		ad4170_configure_filter_params();
 		s_rate_configured = true;
 	}
 
 	if (hw_mezzanine_is_valid) {
+		/* Exit any continuous read/transmit mode left over from an
+		 * interrupted data capture */
+		init_status = ad4170_reset_serial_interface();
+		if (init_status) {
+			return init_status;
+		}
+
 		/* Initialize AD4170 device and peripheral interface */
 		init_status = ad4170_init(&p_ad4170_dev_inst, &ad4170_init_params);
 		if (init_status) {
@@ -3514,6 +3703,7 @@ int32_t ad4170_iio_initialize(void)
 #endif
 
 #if (ACTIVE_IIO_CLIENT == IIO_CLIENT_LOCAL)
+	fft_init_params.sample_rate = AD4170_DEFLT_SAMPLING_FREQUENCY;
 	pocket_lab_gui_init_params.extra = &iio_init_params;
 	init_status = pl_gui_init(&pocket_lab_gui_desc, &pocket_lab_gui_init_params);
 	if (init_status) {

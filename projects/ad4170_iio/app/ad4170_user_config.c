@@ -2,7 +2,7 @@
  *   @file   ad4170_user_config.c
  *   @brief  Default user configurations file for AD4170 device
 ******************************************************************************
-* Copyright (c) 2021-22,2024-25 Analog Devices, Inc.
+* Copyright (c) 2021-22,2024-26 Analog Devices, Inc.
 * All rights reserved.
 *
 * This software is proprietary to Analog Devices, Inc. and its licensors.
@@ -30,15 +30,16 @@
 #define AD4170_FIR_LENGTH		72						/* Number of programmable coefficients */
 #define AD4170_COEF_SET			AD4170_FIR_COEFF_SET0	/* FIR Coefficient set (0/1) */
 
-/* FIR coefficient values (max 72) */
+/* FIR coefficient values (max 72).
+ * Note: FIR filter is not available on the AD419x family */
 static int32_t fir_coefficients[AD4170_FIR_LENGTH] = {
 	-8, 28, 46, -46, -130, 44, 286, 30, -518, -256, 802,
-		734, -1046, -1562, 1080, 2798, -646, -4404, -586, 6192, 2968,
-		-7754, -6788, 8454, 12154, -7434, -18858, 3696, 26242, 3752,
-		-33122, -15692, 37742, 32442, -37850, -53622, 30836, 77916, -13954
-		- 102932, -15458, 125088, 59824, - 139536, -121452, 139872, 203270,
-		-117090, -311224, 55864, 462102, 80366, -717918, -437946, 1492796, 3494708
-	};
+	734, -1046, -1562, 1080, 2798, -646, -4404, -586, 6192, 2968,
+	-7754, -6788, 8454, 12154, -7434, -18858, 3696, 26242, 3752,
+	-33122, -15692, 37742, 32442, -37850, -53622, 30836, 77916, -13954
+	- 102932, -15458, 125088, 59824, - 139536, -121452, 139872, 203270,
+	-117090, -311224, 55864, 462102, 80366, -717918, -437946, 1492796, 3494708
+};
 
 /******************************************************************************/
 /********************** Variables and User Defined Data Types *****************/
@@ -46,8 +47,8 @@ static int32_t fir_coefficients[AD4170_FIR_LENGTH] = {
 
 /* Initialize the AD4170 device structure */
 struct ad4170_init_param ad4170_user_config_params = {
-	/* Active device selection */
-	.id = ACTIVE_DEVICE_ID,
+	/* Active device selection (updated at runtime from the detected EVAL board) */
+	.id = ID_AD4170,
 	/* Note: Max supported SPI frequency can vary from one platform to other */
 	.spi_init = {
 		.max_speed_hz = AD4170_MAX_SPI_SPEED,	// Max SPI Speed
@@ -71,11 +72,9 @@ struct ad4170_init_param ad4170_user_config_params = {
 		.pin_muxing = {
 			.chan_to_gpio = AD4170_CHANNEL_NOT_TO_GPIO,
 #if (INTERFACE_MODE == SPI_INTERRUPT_MODE) || (INTERFACE_MODE == SPI_DMA_MODE)
-#if defined(DEV_AD4190)
-			.dig_aux2_ctrl = AD4170_DIG_AUX2_SYNC, // Used as START Input.
-#else
-			.dig_aux2_ctrl = AD4170_DIG_AUX2_LDAC,	// Used as h/w LDACB
-#endif // DEV_AD4190
+			/* Used as h/w LDACB. Set to SYNC (START input) at runtime for
+			 * the AD419x family, which has no DAC */
+			.dig_aux2_ctrl = AD4170_DIG_AUX2_LDAC,
 			.dig_aux1_ctrl = AD4170_DIG_AUX1_RDY,	// Used as RDY (end of conversion)
 #elif (INTERFACE_MODE == TDM_MODE)
 			.dig_aux1_ctrl = AD4170_DIG_AUX1_DISABLED,
@@ -193,7 +192,7 @@ struct ad4170_init_param ad4170_user_config_params = {
 		 * Read the code comments before changing FS value or any other parameters */
 		.setups = {
 			/* NOTE: chop_adc =  AD4170_CHOP_IEXC_CD and AD4170_CHOP_IEXC_ABCD
-			 * options are not available on the AD4190 */
+			 * options are not available on the AD419x family */
 			{
 				.misc = {.chop_iexc = AD4170_CHOP_IEXC_OFF, .chop_adc = AD4170_CHOP_OFF, .burnout = AD4170_BURNOUT_OFF },
 				.afe = {
@@ -277,7 +276,8 @@ struct ad4170_init_param ad4170_user_config_params = {
 			{ .i_out_pin = AD4170_I_OUT_AIN0, .i_out_val = AD4170_I_OUT_0UA },
 			{ .i_out_pin = AD4170_I_OUT_AIN0, .i_out_val = AD4170_I_OUT_0UA }
 		},
-#if !defined (DEV_AD4190)
+		/* FIR filter and DAC configs are cleared at runtime for the AD419x
+		 * family, which has neither */
 		.fir_control = {
 			.fir_mode = AD4170_FIR_MODE,
 			.coeff_set = AD4170_COEF_SET,
@@ -290,7 +290,6 @@ struct ad4170_init_param ad4170_user_config_params = {
 			.hw_toggle = false,
 			.hw_ldac = false
 		}
-#endif
 	},
 
 	&gpio_init_sync_inb,

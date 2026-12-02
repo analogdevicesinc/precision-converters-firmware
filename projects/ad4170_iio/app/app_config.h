@@ -2,7 +2,7 @@
  *   @file   app_config.h
  *   @brief  Configuration file for AD4170 device application
 ******************************************************************************
-* Copyright (c) 2021-25 Analog Devices, Inc.
+* Copyright (c) 2021-26 Analog Devices, Inc.
 * All rights reserved.
 *
 * This software is proprietary to Analog Devices, Inc. and its licensors.
@@ -54,32 +54,6 @@
  * */
 #define IIO_CLIENT_REMOTE	1	// Remote (PC) IIO client
 #define IIO_CLIENT_LOCAL	2	// Local (display) IIO client
-
-// **** Note for User: ACTIVE_DEVICE selection ****//
-/* Define the device type from the list of below device type defines (one at a time)
- * e.g. #define DEV_AD4170 -> This will make AD4170 as an ACTIVE_DEVICE.
- * The ACTIVE_DEVICE is default set to AD4170 if device type is not defined.
- * */
-//#define DEV_AD4170
-
-#if defined(DEV_AD4170)
-#define ACTIVE_DEVICE_NAME	"ad4170"
-#define DEVICE_NAME		    "DEV_AD4170"
-#define ACTIVE_DEVICE_ID    ID_AD4170
-#define HW_MEZZANINE_NAME	"EVAL-AD4170-4ARDZ"
-#elif defined (DEV_AD4190)
-#define ACTIVE_DEVICE_NAME	"ad4190"
-#define DEVICE_NAME		    "DEV_AD4190"
-#define ACTIVE_DEVICE_ID    ID_AD4190
-#define HW_MEZZANINE_NAME	"EVAL-AD4190-4ARDZ"
-#else
-#warning No/Unsupported ADxxxxy symbol defined. AD4170 defined
-#define DEV_AD4170
-#define ACTIVE_DEVICE_NAME	"ad4170"
-#define DEVICE_NAME		    "DEV_AD4170"
-#define ACTIVE_DEVICE_ID    ID_AD4170
-#define HW_MEZZANINE_NAME	"EVAL-AD4170-4ARDZ"
-#endif
 
 /* Note: The below macro and the type of digital filter chosen together
  * decides the output data rate to be configured for the device.
@@ -182,23 +156,20 @@
 #error "No/Invalid active platform selected"
 #endif
 
-/* List the differential/single-ended channels based on active device.
+/* Maximum number of differential/single-ended channels across the devices
+ * supported on the active board. AD4195-8, AD4171-8 and AD4190-8 (16 analog
+ * inputs) are supported only on the SDP-K1. The number of channels exposed
+ * for the detected device is selected at runtime.
  * Note : There can be max 16 channels in the device sequencer but since
- * input pairs can be only 3/6/4/8/16, only those many channels are exposed
+ * input pairs can be only 4/8/16, only those many channels are exposed
  * out, based on the user selected channel configuration.
  **/
-#if defined(DEV_AD4170)
-#define	DIFFERENTIAL_CHNS	4
-#define	SINGLE_ENDED_CHNS	8
-#elif defined(DEV_AD4171)
+#if defined(TARGET_SDP_K1)
 #define	DIFFERENTIAL_CHNS	8
 #define	SINGLE_ENDED_CHNS	16
-#elif defined(DEV_AD4172)
-#define	DIFFERENTIAL_CHNS	3
-#define	SINGLE_ENDED_CHNS	6
-#elif defined (DEV_AD4190)
-#define DIFFERENTIAL_CHNS	4
-#define SINGLE_ENDED_CHNS	8
+#else
+#define	DIFFERENTIAL_CHNS	4
+#define	SINGLE_ENDED_CHNS	8
 #endif
 
 /* Include user config files and params according to active/selected demo mode config */
@@ -245,21 +216,6 @@
 #define AD4170_REFIN_AVDD_VOLTAGE		5.0
 #define AD4170_REFIN_REFOUT_VOLTAGE		2.5
 
-/****** Macros used to form a VCOM serial number ******/
-#define	FIRMWARE_NAME	"ad4170_iio"
-
-#if !defined(PLATFORM_NAME)
-#define PLATFORM_NAME	HW_CARRIER_NAME
-#endif
-
-/* Below USB configurations (VID and PID) are owned and assigned by ADI.
- * If intended to distribute software further, use the VID and PID owned by your
- * organization */
-#define VIRTUAL_COM_PORT_VID	0x0456
-#define VIRTUAL_COM_PORT_PID	0xb66c
-/* Serial number string is formed as: application name + device (target) name + platform (host) name */
-#define VIRTUAL_COM_SERIAL_NUM	(FIRMWARE_NAME "_" DEVICE_NAME "_" STR(PLATFORM_NAME))
-
 /* Baud rate for IIO application UART interface */
 #define IIO_UART_BAUD_RATE	(230400)
 
@@ -279,8 +235,9 @@
 /* AD4170 default internal clock frequency (Fclock = 16Mhz)*/
 #define AD4170_INTERNAL_CLOCK			(16000000U)
 
-/* Default sampling frequency for AD4170 (in SPS) */
-#define AD4170_DEFLT_SAMPLING_FREQUENCY	(AD4170_INTERNAL_CLOCK / FS_TO_ODR_CONV_SCALER)
+/* Default sampling frequency for the detected device (in SPS).
+ * Note: The filter clock is selected at runtime (see ad4170_get_filter_clock()) */
+#define AD4170_DEFLT_SAMPLING_FREQUENCY	(ad4170_get_filter_clock() / FS_TO_ODR_CONV_SCALER)
 
 /******************************************************************************/
 /************************ Public Declarations *********************************/

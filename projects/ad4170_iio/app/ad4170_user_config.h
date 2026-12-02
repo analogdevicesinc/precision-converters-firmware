@@ -2,7 +2,7 @@
  *   @file   ad4170_user_config.h
  *   @brief  Header for AD4170 default user configurations file
 ******************************************************************************
-* Copyright (c) 2021-22,2024-25 Analog Devices, Inc.
+* Copyright (c) 2021-22,2024-26 Analog Devices, Inc.
 * All rights reserved.
 *
 * This software is proprietary to Analog Devices, Inc. and its licensors.
@@ -27,7 +27,12 @@
 /********************** Macros and Constants Definition ***********************/
 /******************************************************************************/
 
-#define DIFFERENTIAL_CHN_CFG	// comment to select single-ended chn config
+/* The differential channel config is selected by default. Define the
+ * SINGLE_ENDED_CHN_CFG macro (e.g. as a build macro) to select the
+ * single-ended channel config */
+#if !defined(SINGLE_ENDED_CHN_CFG)
+#define DIFFERENTIAL_CHN_CFG
+#endif
 
 /* Select filter type for default user config (same for all channels) */
 /* The filter type is chosen depending on the interface mode as it decides
@@ -48,8 +53,9 @@
 /* Select FS (or ODR) for default user config (same for all channels) */
 #define AD4170_FS_CONFIG				FS_CONFIG_VALUE
 
-/* Scaler factor used in FS value to ODR conversion (for SINC5+Avg filter) */
-#define FS_TO_ODR_CONV_SCALER			(32U * AD4170_FS_CONFIG)
+/* Scaler factor used in FS value to ODR conversion (for SINC5+Avg filter).
+ * Note: The FS value is selected at runtime according to the detected device */
+#define FS_TO_ODR_CONV_SCALER			(32U * ad4170_init_params.config.setups[0].filter_fs)
 
 /* Select the ADC continuous conversion mode for default config
  * Note: When supplying FIR coefficients, set this macro to 'AD4170_MODE_CONT_FIR' */
