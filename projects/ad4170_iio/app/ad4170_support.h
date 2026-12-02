@@ -2,7 +2,7 @@
  * @file    ad4170_support.h
  * @brief   AD4170 No-OS driver support header file
 ******************************************************************************
- * Copyright (c) 2021-24 Analog Devices, Inc. All Rights Reserved.
+ * Copyright (c) 2021-24,2026 Analog Devices, Inc. All Rights Reserved.
  *
  * This software is proprietary to Analog Devices, Inc. and its licensors.
  * By using this software you agree to the terms of the associated
@@ -16,6 +16,8 @@
 /******************************************************************************/
 
 #include <stdlib.h>
+#include <stdbool.h>
+#include <stdint.h>
 #include "ad4170.h"
 
 /******************************************************************************/
@@ -51,4 +53,6 @@ int32_t ad4170_set_fs(struct ad4170_dev *dev, uint8_t setup, uint8_t chn,
 		      uint16_t fs_val);
 int ad4170_determine_t_settle(float *t_settle,
 			      enum ad4170_filter_type  filter_type, uint32_t filter_fs);
+bool is_ad4190_or_ad4195(enum ad4170_id id);
+uint32_t ad4170_get_filter_clock(void);
 #endif	/* end of AD4170_SUPPORT_H_ */

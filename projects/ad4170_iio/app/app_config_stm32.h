@@ -2,7 +2,7 @@
  *   @file    app_config_stm32.h
  *   @brief   Header file for STM32 platform configurations
 ********************************************************************************
- * Copyright (c) 2023-25 Analog Devices, Inc.
+ * Copyright (c) 2023-26 Analog Devices, Inc.
  * All rights reserved.
  *
  * This software is proprietary to Analog Devices, Inc. and its licensors.
@@ -196,13 +196,10 @@
 #define FS_CONFIG_VALUE 	FS_SINC5_AVG_24_KSPS
 #define AD4170_MAX_SAMPLING_RATE    24000
 #else // TDM_MODE and SPI_DMA_MODE
-#if defined (DEV_AD4170)
+/* AD4170-4/AD4171-8 defaults. The AD419x family defaults (sinc3 filter with
+ * FS_SINC3_62P5_KSPS) are applied at runtime once the device is detected */
 #define FS_CONFIG_VALUE		FS_SINC5_512_KSPS
 #define AD4170_MAX_SAMPLING_RATE    500000
-#elif defined (DEV_AD4190)
-#define FS_CONFIG_VALUE		FS_SINC3_62P5_KSPS
-#define AD4170_MAX_SAMPLING_RATE    62500
-#endif
 #endif
 
 /* Max SPI Speed */
